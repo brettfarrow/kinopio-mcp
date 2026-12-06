@@ -92,6 +92,31 @@ The server loads `.env` from the repository root regardless of the working direc
 
 > **Note:** Point MCP clients directly at `node dist/index.js` rather than `npm start`, so npm output does not interfere with the stdio protocol. When run directly in a terminal, the server waits silently for MCP messages. After building, you can also link the `kinopio-mcp` binary locally with `npm link`.
 
+## Connect ChatGPT through OpenAI Secure MCP Tunnel
+
+OpenAI’s tunnel client runs on the machine where you built this checkout. It launches Kinopio MCP over stdio and connects outbound to OpenAI. Every user of the resulting ChatGPT plugin accesses Kinopio through the same app API key, so choose its scope and the plugin audience together.
+
+1. Complete Quick Start steps 1 and 2 above. Put `KINOPIO_API_KEY` in the checkout’s `.env` as described above. A `read` key is sufficient to list spaces.
+2. Create or select a tunnel associated with your ChatGPT workspace and copy its full ID. Creating a tunnel requires **Tunnels Read + Manage**. On the machine with the checkout, install the full `tunnel-client` CLI for your OS and put it on your `PATH`. [OpenAI Platform Tunnels](https://platform.openai.com/settings/organization/tunnels) · [Client releases](https://github.com/openai/tunnel-client/releases/latest)
+3. Create a restricted OpenAI runtime API key with **Tunnels Read + Use** for that tunnel. Supply it to the tunnel process as `CONTROL_PLANE_API_KEY`. [OpenAI runtime API keys](https://platform.openai.com/settings/organization/api-keys) · [Tunnel permissions](https://github.com/openai/tunnel-client/blob/master/docs/permissions.md)
+
+From the repository root, run the following in Bash. Paste the runtime key at the hidden prompt and replace the tunnel ID placeholder.
+
+```bash
+export CONTROL_PLANE_TUNNEL_ID='your-full-tunnel-id'
+read -rsp 'OpenAI tunnel runtime key: ' CONTROL_PLANE_API_KEY && echo
+export CONTROL_PLANE_API_KEY
+tunnel-client run --mcp.command 'node dist/index.js' --health.listen-addr 127.0.0.1:8080
+```
+
+Keep that terminal running while ChatGPT uses Kinopio. Run one client per tunnel ID for this stdio server. From another terminal, check readiness on the same machine:
+
+```sh
+curl -fsS http://127.0.0.1:8080/readyz
+```
+
+Once the check succeeds, open **Plugins** in the associated ChatGPT workspace and create a custom MCP plugin. Choose **Tunnel** as the connection, select the same tunnel, and choose **No authentication** for the MCP server. Install the plugin, enable it in a chat, and ask “Use Kinopio to list my spaces.” A successful `list_spaces` result (including an empty list) verifies the connection through to Kinopio. [OpenAI tunnel onboarding](https://github.com/openai/tunnel-client/blob/master/docs/onboarding.md)
+
 ## Tools
 
 Optional parameters are marked with `?`.
