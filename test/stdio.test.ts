@@ -29,9 +29,15 @@ test('stdio initialization, discovery, read/write calls, and strict validation',
     const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
     assert.equal(client.getServerVersion()?.version, version);
     const listed = await client.listTools();
-    assert.equal(listed.tools.length, 11);
+    assert.equal(listed.tools.length, 31);
     assert.equal(listed.tools.find(t => t.name === 'list_spaces')?.annotations?.readOnlyHint, true);
     assert.equal(listed.tools.find(t => t.name === 'update_card')?.annotations?.destructiveHint, true);
+    for (const name of ['delete_box', 'delete_connection', 'remove_card_from_list', 'update_cards']) {
+      assert.equal(listed.tools.find(t => t.name === name)?.annotations?.destructiveHint, true);
+    }
+    const groups = await client.callTool({ name: 'list_groups', arguments: {} });
+    assert.deepEqual(groups.structuredContent, { result: [{ id: 'g', name: 'Projects' }] });
+    assert.doesNotMatch(JSON.stringify(groups), /must-not-leak/);
     const read = await client.callTool({ name: 'list_spaces', arguments: {} });
     assert.deepEqual(read.structuredContent, { result: [{ id: 'space-one', name: 'Ideas' }] });
     assert.doesNotMatch(JSON.stringify(read), /must-not-leak/);

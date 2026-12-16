@@ -2,6 +2,13 @@ const ORIGIN = 'https://api.kinopio.club';
 const fields = new Set([
   'id', 'name', 'note', 'url', 'privacy', 'spaceId', 'ownerUserId',
   'createdAt', 'updatedAt', 'editedAt', 'nameUpdatedAt',
+  'groups', 'emoji', 'spaces', 'space', 'card', 'cardId', 'todos', 'atDateMentions', 'atUserMentions',
+  'isFavorite', 'isHidden', 'isTemplate', 'originSpaceId', 'visits',
+  'background', 'backgroundIsGradient', 'backgroundGradient', 'backgroundIsStretch',
+  'codeBlockLanguage', 'headerFontId', 'headerFontSize', 'truncateHeight', 'connectorPosition',
+  'shouldHideUrlPreviewImage', 'shouldHideUrlPreviewInfo', 'urlIsVisible', 'urlPreviewIsVisible',
+  'urlPreviewImage', 'urlPreviewFavicon', 'infoHeight', 'infoWidth',
+  'path', 'labelRelativePositionX', 'labelRelativePositionY', 'point1Cardinal', 'point2Cardinal',
   'cards', 'connections', 'boxes', 'lists', 'tags',
   'x', 'y', 'z', 'height', 'width', 'maxWidth', 'resizeWidth',
   'backgroundColor', 'backgroundTint', 'color', 'isTodo', 'isComment', 'isLocked', 'isRemoved',
@@ -67,7 +74,7 @@ export class KinopioClient {
   }
 
   private async perform(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown) {
-    if (!/^\/(?:user|space|card|connection)(?:\/[^?#]*)?$/.test(path)) {
+    if (!/^\/(?:user|space|card|connection|box|list)(?:\/[^?#]*)?$/.test(path)) {
       throw new ApiError('Unsupported Kinopio endpoint.');
     }
     this.cooldown();
@@ -92,12 +99,13 @@ export class KinopioClient {
         this.cooldown();
       }
       if (!response.ok) {
+        const requiresDelete = method === 'DELETE' && path !== '/card/list';
         await response.body?.cancel();
         const messages: Record<number, string> = {
-          401: method === 'DELETE'
+          401: requiresDelete
             ? 'Kinopio rejected deletion authentication. Check your app API key and ensure it has delete scope.'
             : 'Kinopio authentication failed. Check your app API key.',
-          403: method === 'DELETE'
+          403: requiresDelete
             ? 'Kinopio denied deletion. Use an app API key with delete scope and check resource permissions.'
             : 'Kinopio denied access. Check the app key scope and resource permissions.',
           404: 'Kinopio resource was not found or is inaccessible.',

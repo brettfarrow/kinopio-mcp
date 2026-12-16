@@ -139,7 +139,7 @@ test('tool mappings, private creation, filtering, and sparse updates', async () 
     await assert.rejects(invoke('update_card', input));
   }
   assert.equal(calls.length, count);
-  assert.equal(tools.length, 11);
+  assert.equal(tools.length, 31);
 });
 
 test('connections cannot join cards outside the specified space', async () => {
@@ -178,4 +178,116 @@ test('ambiguous deletion failures are not automatically retried', async () => {
   const tool = createTools(client).find(t => t.name === 'delete_card')!;
   await assert.rejects(tool.run({ id: 'c' }), /outcome may be unknown/);
   assert.equal(calls.length, 1);
+});
+
+function toolCaller(client: KinopioClient) {
+  const tools = createTools(client);
+  return async (name: string, input: object = {}) => {
+    const tool = tools.find(t => t.name === name)!;
+    return tool.run(tool.schema.parse(input));
+  };
+}
+
+test('group filtering preserves memberships without exposing group members or credentials', async () => {
+  const group = { id: 'g', name: 'Sample Group', users: [{ name: 'private' }], groupUser: { role: 'admin' } };
+  const { client, calls } = mockClient(url => Response.json(url.endsWith('/user/groups') ? [group] : [
+    { name: 'Example', groups: [group], collaboratorKey: 'secret' },
+    { name: 'Example', groups: [] }, { name: 'Other', groups: [group] },
+  ]));
+  const invoke = toolCaller(client);
+  const groups = [{ id: 'g', name: 'Sample Group' }];
+  assert.deepEqual(await invoke('list_groups'), groups);
+  assert.deepEqual(await invoke('list_spaces', { source: 'group', groupId: 'g', query: 'exa' }), [{ name: 'Example', groups }]);
+  await assert.rejects(invoke('list_spaces', { source: 'favorites', groupId: 'g' }), /Group filtering/);
+  assert.equal(calls.length, 2);
+});
+
+test('discovery routes encode tag names and keep backlink and todo results', async () => {
+  const { client, calls } = mockClient(url => Response.json(url.includes('/card/by-link') ?
+    { spaces: [{ id: 's', users: [{}] }], cards: [{ id: 'c' }] } : []));
+  const invoke = toolCaller(client);
+  const examples: [string, object, string][] = [
+    ['list_groups', {}, '/user/groups'], ['list_tags', {}, '/user/tags'],
+    ['list_todos', {}, '/user/todos'], ['get_inbox', {}, '/space/inbox'],
+    ['get_cards_by_tag', { tagName: 'a/b #?' }, '/card/by-tag-name/a%2Fb%20%23%3F'],
+    ['list_mentions', { type: 'user' }, '/user/at-user-mentions'],
+    ['list_mentions', { type: 'date' }, '/user/at-date-mentions'],
+    ['get_list', { listId: 'l' }, '/list/l'],
+    ['list_spaces', { source: 'favorites' }, '/user/favorite-spaces'],
+    ['list_spaces', { source: 'templates' }, '/user/template-spaces'],
+    ['list_spaces', { source: 'hidden' }, '/user/hidden-spaces'],
+    ['list_spaces', { source: 'removed' }, '/user/removed-spaces'],
+  ];
+  for (const [name, input, path] of examples) {
+    await invoke(name, input);
+    const last = calls.at(-1)!;
+    assert.equal(last.url, 'https://api.kinopio.club' + path);
+    assert.equal(last.init.method, 'GET');
+    assert.equal(last.init.body, undefined);
+  }
+  assert.deepEqual(await invoke('get_space_backlinks', { spaceId: 's' }), { spaces: [{ id: 's' }], cards: [{ id: 'c' }] });
+  assert.equal(calls.at(-1)!.url, 'https://api.kinopio.club/card/by-link-to-space/s');
+  assert.deepEqual(safeResult({ todos: [{ boxes: [{ id: 'b', userId: 'hidden' }] }] }, key), { todos: [{ boxes: [{ id: 'b' }] }] });
+});
+
+test('board editing sends sparse payloads and unwrapped bulk arrays', async () => {
+  const { client, calls } = mockClient(() => new Response(null, { status: 204 }));
+  const invoke = toolCaller(client);
+  const examples: [string, object, string, string][] = [
+    ['add_to_inbox', { name: 'Idea' }, 'POST', '/card/to-inbox'],
+    ['create_cards', { cards: [{ name: 'A', spaceId: 's', headerFontSize: 'l' }, { name: 'B', spaceId: 's' }] }, 'POST', '/card/multiple'],
+    ['update_cards', { cards: [{ id: 'c', tilt: -10 }, { id: 'd', isLocked: false }] }, 'PATCH', '/card/multiple'],
+    ['restore_card', { id: 'c' }, 'PATCH', '/card/restore'],
+    ['create_box', { spaceId: 's', fill: 'empty' }, 'POST', '/box'],
+    ['update_box', { id: 'b', color: 'red' }, 'PATCH', '/box'],
+    ['delete_box', { id: 'b' }, 'DELETE', '/box'],
+    ['create_list', { spaceId: 's', name: 'List' }, 'POST', '/list'],
+    ['update_list', { spaceId: 's', id: 'l', frameId: 0 }, 'PATCH', '/list'],
+    ['add_card_to_list', { id: 'c', listId: 'l', shouldPrepend: true }, 'PATCH', '/card/list'],
+    ['remove_card_from_list', { id: 'c' }, 'DELETE', '/card/list'],
+    ['delete_connection', { id: 'link' }, 'DELETE', '/connection'],
+  ];
+  for (const [name, input, method, path] of examples) {
+    await invoke(name, input);
+    const last = calls.at(-1)!;
+    assert.equal(last.url, 'https://api.kinopio.club' + path);
+    assert.equal(last.init.method, method);
+    assert.deepEqual(JSON.parse(String(last.init.body)), 'cards' in input ? input.cards : input);
+  }
+  assert.equal(calls.length, examples.length);
+});
+
+test('invalid batches, identifiers, and empty patches fail before sending any request', async () => {
+  const { client, calls } = mockClient(() => Response.json({}));
+  const invoke = toolCaller(client);
+  const invalid: [string, object][] = [
+    ['update_cards', { cards: [{ id: 'a', name: 'valid' }, { id: 'b' }] }],
+    ['create_cards', { cards: [] }], ['update_cards', { cards: [{ id: 'c', spaceId: 's' }] }],
+    ['get_cards_by_tag', { tagName: '..' }], ['delete_box', { id: '../b' }],
+    ['update_box', { id: 'b' }], ['update_list', { id: 'l', spaceId: 's' }],
+    ['create_card', { name: 'Idea', spaceId: 's', headerFontSize: 'xl' }],
+    ['delete_connection', { id: 'c', permanent: true }],
+  ];
+  for (const [name, input] of invalid) await assert.rejects(invoke(name, input));
+  assert.equal(calls.length, 0);
+});
+
+test('list removal requires edit scope while permanent deletions require delete scope', async () => {
+  const { client } = mockClient(() => new Response(null, { status: 403 }));
+  const invoke = toolCaller(client);
+  await assert.rejects(invoke('remove_card_from_list', { id: 'c' }), /app key scope/);
+  for (const name of ['delete_box', 'delete_connection']) await assert.rejects(invoke(name, { id: 'c' }), /delete scope/);
+});
+
+test('box and list dimensions use string values on the wire while card widths stay numeric', async () => {
+  const { client, calls } = mockClient(() => Response.json({}));
+  const invoke = toolCaller(client);
+  await invoke('update_box', { id: 'b', resizeHeight: 200, resizeWidth: 100 });
+  await invoke('create_list', { spaceId: 's', resizeWidth: 120 });
+  await invoke('update_card', { id: 'c', resizeWidth: 100 });
+  assert.deepEqual(calls.map(call => JSON.parse(String(call.init.body))), [
+    { id: 'b', resizeHeight: '200', resizeWidth: '100' },
+    { spaceId: 's', resizeWidth: '120' },
+    { id: 'c', resizeWidth: 100 },
+  ]);
 });
