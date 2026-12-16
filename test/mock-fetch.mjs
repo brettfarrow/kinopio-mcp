@@ -1,5 +1,8 @@
 // Test-only preload: the production entrypoint has no mock or origin override.
 globalThis.fetch = async (url, init) => {
+  if (String(url) === 'https://api.kinopio.club/user/groups' && init.method === 'GET') {
+    return Response.json([{ id: 'g', name: 'Projects', users: [{ name: 'must-not-leak' }] }]);
+  }
   if (String(url) === 'https://api.kinopio.club/user/spaces' && init.method === 'GET') {
     return Response.json([{ id: 'space-one', name: 'Ideas', collaboratorKey: 'must-not-leak' }]);
   }

@@ -14,7 +14,7 @@ export function loadConfigEnv() {
 export function readConfig(env: NodeJS.ProcessEnv = process.env) {
   const apiKey = env.KINOPIO_API_KEY?.trim();
   if (!apiKey || /[\r\n]/.test(apiKey)) {
-    throw new Error('Set KINOPIO_API_KEY to a Kinopio app API key with edit scope (or delete scope for card deletion).');
+    throw new Error('Set KINOPIO_API_KEY to a Kinopio app API key with read, edit, or delete scope.');
   }
   return { apiKey };
 }

@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/brettfarrow/kinopio-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/brettfarrow/kinopio-mcp/actions/workflows/ci.yml)
 
-A local [Model Context Protocol](https://modelcontextprotocol.io/) (MCP) server for reading and editing Kinopio spaces, cards, and connections. Your MCP client launches it over stdio—there is no listening port or hosted service.
+A local [Model Context Protocol](https://modelcontextprotocol.io/) (MCP) server for finding and organizing Kinopio spaces, cards, boxes, lists, and connections. Your MCP client launches it over stdio—there is no listening port or hosted service.
 
 > Unofficial community project; not affiliated with or endorsed by Kinopio.
 
@@ -24,8 +24,8 @@ npm run build
 In Kinopio, open **User → Settings → Account → API** and create an **app API key** (legacy user API keys are not supported). Choose the scope you need:
 
 - **`read`** — read-only access (write tools will fail with a permissions error)
-- **`edit`** — read, create, and update spaces, cards, and connections
-- **`delete`** — everything in `edit`, plus `delete_card` (this server only exposes soft-deleting cards, though Kinopio's `delete` scope itself permits deleting spaces and permanent deletion in the Kinopio API)
+- **`edit`** — read, create, update, restore cards, and manage list membership
+- **`delete`** — everything in `edit`, plus soft deletion of cards and **permanent deletion of boxes and connections**
 
 If you later switch from an `edit` key to a `delete` key, replace the key in your configuration and restart the MCP process.
 
@@ -119,37 +119,74 @@ Once the check succeeds, open **Plugins** in the associated ChatGPT workspace an
 
 ## Tools
 
-Optional parameters are marked with `?`.
+The server exposes 31 tools. Optional parameters are marked with `?`. Use Kinopio IDs for references. All results are returned under `result` in both structured MCP output and its JSON text equivalent.
 
-### Read
-
-| Tool | Parameters | Description |
-| --- | --- | --- |
-| `list_spaces` | `source?` (`owned` \| `group`), `query?` | List owned (default) or group spaces, with an optional case-insensitive name filter. |
-| `get_space` | `spaceId` | Read a space's content and layout (cards, connections, boxes, lists, lines). |
-| `search_cards` | `query` | Case-sensitive search of cards you created; excludes removed content. |
-| `get_card` | `cardId` | Read a single card by ID. |
-
-### Write
+### Find spaces and content
 
 | Tool | Parameters | Description |
 | --- | --- | --- |
-| `create_space` | `name`, `note?` | Create a new **private** space. |
-| `update_space` | `id`, `name?`, `note?` | Update a space's name or note while preserving its visibility. |
-| `create_card` | `spaceId`, `name`, `x?`, `y?`, `z?`, `backgroundColor?`, `maxWidth?`, `resizeWidth?` | Create a card. Omit `x`/`y`/`z` for Kinopio's automatic placement. |
-| `update_card` | `id`, plus any editable field from `create_card` | Update card fields in place (cannot move a card to another space). |
-| `delete_card` | `id` | Soft-delete a card (requires `delete` scope). Restore in Kinopio under **Sidebar → Removed**. |
+| `list_spaces` | `source?`, `query?`, `groupId?` | Choose `owned` (default), `group`, `favorites`, `templates`, `hidden`, or `removed`. Filter names by case-insensitive substring. |
+| `list_groups` | None | List groups (folders) with IDs and names. Member details are filtered out. |
+| `get_space` | `spaceId` | Read group memberships, cards, connections, boxes, lists, lines, and tags. |
+| `get_space_backlinks` | `spaceId` | Find accessible cards and spaces linking to this space. |
+| `list_tags` | None | List tags across your spaces. |
+| `get_cards_by_tag` | `tagName` | Find cards matching a tag name. |
+| `search_cards` | `query` | Case-sensitive search of cards you created. Excludes removed content. |
+| `get_card` | `cardId` | Read one card. |
+| `get_list` | `listId` | Read a list and its cards. |
+| `list_todos` | None | Get checkbox cards and boxes grouped by space, including completed items. |
+| `list_mentions` | `type` | Choose `user` for cards mentioning you or `date` for date mentions in your spaces. |
+| `get_inbox` | None | Read your Inbox space. |
+
+To find a board's folder, use `list_spaces` with a name query, then check `groups` on the matching space. To browse a folder, take its ID from `list_groups` and pass it as `groupId` to `list_spaces`. Use `source: "owned"` for your boards and `source: "group"` for group boards. The other sources can omit membership data and reject this filter.
+
+### Spaces and cards
+
+| Tool | Parameters | Description |
+| --- | --- | --- |
+| `create_space` | `name`, `note?` | Create a private space. |
+| `update_space` | `id`, `name?`, `note?` | Edit the name or note while preserving visibility. |
+| `create_card` | `spaceId`, `name`, optional card fields | Create a card. Omit coordinates for automatic placement. |
+| `add_to_inbox` | `name`, optional card fields | Create a card in your existing Inbox. |
+| `update_card` | `id`, `name?`, optional card fields | Edit a card in its current space. |
+| `create_cards` | `cards` | Send a nonempty array of `create_card` inputs in one request. |
+| `update_cards` | `cards` | Send a nonempty array of `update_card` inputs in one request. |
+| `delete_card` | `id` | Soft-delete a card. Keep its ID for recovery. |
+| `restore_card` | `id` | Restore a soft-deleted card. |
+
+Optional card fields include `x`, `y`, `z`, `backgroundColor`, `maxWidth`, `resizeWidth`, `truncateHeight`, `frameId`, `tilt` (degrees), `headerFontId`, `headerFontSize` (`s`, `m`, or `l`), `codeBlockLanguage`, `isLocked`, `counterIsVisible`, `shouldHideUrlPreviewImage`, and `shouldHideUrlPreviewInfo`.
+
+Card text is limited to 4,000 characters. Coordinates must be whole numbers and dimensions must be positive integers. Updates require at least one change and preserve omitted fields. The server validates every item before sending a batch. If a request fails, check the affected cards before retrying.
+
+### Boxes, lists, and connections
+
+| Tool | Parameters | Description |
+| --- | --- | --- |
+| `create_box` | `spaceId`, optional box fields | Create a box. |
+| `update_box` | `id`, optional box fields | Edit a box. |
+| `delete_box` | `id` | **Permanently delete** a box. |
+| `create_list` | `spaceId`, optional list fields | Create a list. |
+| `update_list` | `id`, `spaceId`, optional list fields | Edit a list in its current space. |
+| `add_card_to_list` | `id` (card), `listId`, `shouldPrepend?` | Add a card to a list. Set `shouldPrepend` to true for the top. |
+| `remove_card_from_list` | `id` (card) | Detach the card and keep it on the board. Requires `edit` scope. |
 | `create_connection` | `spaceId`, `startItemId`, `endItemId`, `color`, `name?`, `labelIsVisible?`, `directionIsVisible?` | Connect two cards in the same space. |
-| `update_connection` | `id`, `name?`, `color?`, `labelIsVisible?`, `directionIsVisible?` | Update a connection's label, color, or direction without moving its endpoints. |
+| `update_connection` | `id`, `name?`, `color?`, `labelIsVisible?`, `directionIsVisible?` | Edit a connection. To show a label, set both `name` and `labelIsVisible: true`. |
+| `delete_connection` | `id` | **Permanently delete** a connection. |
 
-### Behavior & Limits
+Boxes and lists accept `name`, `x`, `y`, `z`, `color`, and `resizeWidth`. Boxes also accept `resizeHeight`, `fill` (`filled` or `empty`), `isLocked`, `headerFontId`, and `headerFontSize`. Lists also accept `frameId`.
 
-- **IDs only:** Pass Kinopio IDs, not URLs.
-- **Card constraints:** Card text is limited to 4,000 characters. Coordinates (`x`, `y`, `z`) must be whole numbers; `maxWidth` and `resizeWidth` must be positive integers.
-- **Connection labels:** To display a label, pass both `name` and `labelIsVisible: true`.
-- **Partial updates:** Update tools preserve omitted fields and reject empty patches or unknown fields.
-- **Output format:** Results are returned under `{ "result": ... }` in both structured MCP output and its JSON text equivalent, containing selected content and layout fields rather than full upstream payloads. Lists are returned as provided by Kinopio (no extra pagination or cross-account full-text indexing).
-- **Not exposed by this server:** Permanent (hard) deletion, deleting spaces or connections, sharing or account management, bulk operations, box/list editing, and arbitrary HTTP calls are intentionally omitted from the MCP tool set.
+## Features not included
+
+The following capabilities remain outside this MCP server's tool set.
+
+- **Spaces and sharing** — deleting or restoring spaces, changing privacy, managing collaborators, editing group membership, creating groups, managing favorites, and bulk space operations.
+- **Cards and layout** — permanent card deletion, listing removed cards, moving cards between spaces, voting with counters, deleting lists, editing lines or drawings, and changing connection endpoints.
+- **Lookup and tags** — standalone box or connection lookup, bulk reads by ID, per-card tag queries, and tag color updates. Boxes and connections are available through `get_space`.
+- **Exports and discovery** — screenshots, PDF, Markdown and other exports, feeds, public Explore search, and live public spaces.
+- **Accounts and services** — notifications, user profiles, preferences, billing or affiliate information, community backgrounds, and metadata utilities.
+- **Generic API access** — arbitrary HTTP requests, unfiltered responses, and custom query parameters.
+
+Some operations, including group assignment and list deletion, have no dedicated route in the [published Kinopio API](https://kinopio.club/help/api).
 
 ## Security & API Behavior
 
@@ -176,7 +213,7 @@ Automated tests use mocked HTTP and a real stdio subprocess—they require no Ki
 
 To validate manually with your own API key:
 
-1. Connect your MCP client and confirm all 11 tools appear.
+1. Connect your MCP client and confirm all 31 tools appear.
 2. List your spaces and read one by ID with `get_space`.
 3. Create a dedicated private test space and confirm its visibility in Kinopio.
 4. Create two cards, edit one, connect them, and read the space back to verify the changes.

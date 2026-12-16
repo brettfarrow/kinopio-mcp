@@ -14,7 +14,7 @@ export function createServer(api: KinopioClient) {
       inputSchema: tool.schema,
       annotations: {
         readOnlyHint: tool.readOnly,
-        destructiveHint: !tool.readOnly && (tool.name.startsWith('update_') || tool.name.startsWith('delete_')),
+        destructiveHint: !tool.readOnly && !tool.name.startsWith('create_') && tool.name !== 'add_to_inbox',
         idempotentHint: tool.readOnly || tool.name.startsWith('update_') || tool.name.startsWith('delete_'),
         openWorldHint: true,
       },
